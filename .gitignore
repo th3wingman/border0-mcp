@@ -1,0 +1,6 @@
+.envrc
+.env
+*.env
+/border0-mcp
+/.pi/
+/dist/

@@ -1,0 +1,8 @@
+.git
+.gitignore
+.envrc
+.env
+*.env
+README.md
+Dockerfile
+*_test.go

@@ -1,0 +1,78 @@
+// Package redact removes secrets from decoded JSON before it is returned to an
+// MCP client. It is the trust boundary for every tool: all tool output must
+// pass through Value.
+package redact
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Placeholder replaces any redacted string.
+const Placeholder = "[redacted]"
+
+// maxCertBytes is the size above which a PEM certificate is dropped from output.
+const maxCertBytes = 1500
+
+var sensitiveKeyParts = []string{
+	"password", "secret", "private_key", "privatekey", "passphrase",
+	"token", "credential", "access_key", "api_key",
+}
+
+var sensitiveKeyNames = map[string]bool{"sshkey": true, "upstream_key": true}
+
+func sensitiveKey(key string) bool {
+	k := strings.ToLower(key)
+	if sensitiveKeyNames[k] {
+		return true
+	}
+	for _, part := range sensitiveKeyParts {
+		if strings.Contains(k, part) {
+			return true
+		}
+	}
+	return false
+}
+
+// Value returns a redacted deep copy of v, which must be generic decoded JSON
+// (map[string]any, []any, string, number, bool, nil).
+//
+// A non-empty string under a sensitive key becomes Placeholder. When a
+// sensitive key holds an object or array, every non-empty string leaf below it
+// is redacted and the structure is kept. Numbers, booleans, nulls and empty
+// strings are left alone. Independently of the key, strings containing a PEM
+// private key marker are redacted and very long PEM certificates are omitted.
+func Value(v any) any { return walk(v, false) }
+
+func walk(v any, sensitive bool) any {
+	switch t := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(t))
+		for k, val := range t {
+			out[k] = walk(val, sensitive || sensitiveKey(k))
+		}
+		return out
+	case []any:
+		out := make([]any, len(t))
+		for i, val := range t {
+			out[i] = walk(val, sensitive)
+		}
+		return out
+	case string:
+		if strings.Contains(t, "PRIVATE KEY-----") {
+			return Placeholder
+		}
+		if t == "" {
+			return t
+		}
+		if sensitive {
+			return Placeholder
+		}
+		if len(t) > maxCertBytes && strings.Contains(t, "-----BEGIN CERTIFICATE-----") {
+			return fmt.Sprintf("[omitted %d bytes]", len(t))
+		}
+		return t
+	default:
+		return v
+	}
+}
