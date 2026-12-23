@@ -47,14 +47,20 @@ Host prerequisites that are not in compose:
 
 ## Deploy a new build
 
+Before an upgrade, keep the running image. Skip this on a first install and when retrying a failed rollout,
+otherwise the rollback tag ends up on the broken build:
+
+```bash
+docker tag local/border0-mcp:dev local/border0-mcp:rollback   # on the VM
+```
+
 The VM has no git or rsync, so the source is copied with tar and built there.
 
 ```bash
 S="ssh -o IdentitiesOnly=yes -i ~/.ssh/id_ed25519 root@<vm-ip>"
 tar -C ~/ops/your-tailnet --exclude=.git -czf - border0-mcp \
   | $S 'rm -rf /root/mcp/border0-mcp && tar -C /root/mcp -xzf -'
-$S 'cd /root/mcp && docker tag local/border0-mcp:dev local/border0-mcp:rollback \
-  && docker compose build border0-mcp && docker compose up -d --no-deps border0-mcp'
+$S 'cd /root/mcp && docker compose build border0-mcp && docker compose up -d --no-deps border0-mcp'
 ```
 
 After a deploy that adds or removes tools:
@@ -125,7 +131,7 @@ Sources: Swagger spec `mysocketio/api/internal/docs/v1_swagger.json` (incomplete
 - **Create / delete a socket.** `POST /socket` (rate limit 300/min), `DELETE /socket/{id_or_name}`
   (500/min). A working `tls` create body is in `~/ops/your-tailnet/create-mcp-sockets.sh`.
 - **Renaming a socket** fails in Tailscale-managed organizations unless `upstream_configuration` is in the same
-  request; `update_socket` sends the stored one back. A rename
+  request; `update_socket` sends the stored one back, or tries without it if it cannot be read. A rename
   also changes the DNS name and Tailscale Service name, which breaks `svc:` entries
   in the tailnet ACL and connector URLs in Aperture.
 - **Secondary socket endpoints** (`/upstream_configurations`, `/connectors`) accept only the socket
@@ -133,11 +139,11 @@ Sources: Swagger spec `mysocketio/api/internal/docs/v1_swagger.json` (incomplete
 
 ## Stage 2a: write tools for the onboarding demo
 
-Enabled with `BORDER0_MCP_ENABLE_WRITES=true` (logged at startup as `writes_enabled`). Without it the
-server exposes only the 13 read-only tools. Add to `border0-mcp.env` on the VM (never commit):
+Enabled with `BORDER0_MCP_ENABLE_WRITES: "true"` under `environment` in the compose service; that wins over
+`border0-mcp.env`, so change it there. It is logged at startup as `writes_enabled`. With all three switches off
+the server exposes only the 13 read-only tools. Add to `border0-mcp.env` on the VM (never commit):
 
 ```
-BORDER0_MCP_ENABLE_WRITES=true
 BORDER0_MCP_SANDBOX_PASSWORD_SSH=...      # also _MYSQL, _POSTGRES, _VNC, _RDP as needed
 ```
 
@@ -197,7 +203,8 @@ parent directory). For this server:
 | delete | `delete_sandbox_socket`, `kill_session` | humans; agents with "MCP full access: Border0" |
 
 `update_socket` and `update_connector` carry `destructiveHint: true`, because they overwrite state. Class them by
-name, not by that hint. With the delete or IAM switch on, their tools need classifying too.
+name, not by that hint. With the delete or IAM switch on, their tools need classifying too. With the delete
+switch on, also move `update_connector` to the delete class: it can then delete a connector's built-in SSH socket.
 
 Aperture connector config (entry under the MCP servers map):
 

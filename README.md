@@ -69,7 +69,8 @@ users and approval flows.
 - `snowflake`, `subnet_router` and `exit_node` sockets cannot be created; the API answers with HTTP 500.
 - A connector cannot be renamed when `BORDER0_TOKEN` belongs to a service account; rename it in the portal.
   Deleting a connector with such a token can leave its device in the tailnet.
-- Renaming a socket works, but it changes the `svc:<name>` that ACL grants and URLs refer to.
+- Renaming a socket works as long as its stored upstream configuration can be read; without it the API answers
+  with HTTP 500 and nothing changes. A rename changes the `svc:<name>` that ACL grants and URLs refer to.
 
 Write requests are never retried. Resources on the protected list are never changed.
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"reflect"
 	"strings"
@@ -524,6 +525,9 @@ func TestServerErrorHints(t *testing.T) {
 		}
 		h, _ := socketSetup(t, routes)
 		text, isErr := callTool(t, h, tc.tool, tc.args)
+		if !strings.Contains(text, fmt.Sprintf("HTTP %d: ", tc.status.status)) {
+			t.Errorf("%s: %q is not the API's error", name, text)
+		}
 		if !isErr || strings.Contains(text, hint) != (tc.want != "") || !strings.Contains(text, tc.want) || strings.Contains(text, "pw-secret") {
 			t.Errorf("%s: isErr=%v %q, want hint %q", name, isErr, text, tc.want)
 		}
