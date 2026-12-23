@@ -204,6 +204,10 @@ func (t *server) updateConnector(ctx context.Context, in updateConnectorInput) (
 	body := updateConnectorBody{ConnectorID: id, Name: in.Name, Description: in.Description, BuiltInSSHServiceEnabled: in.BuiltInSSHServiceEnabled}
 	resp, err := t.api.Send(ctx, http.MethodPut, "/connector", body)
 	if err != nil {
+		if newName != "" && newName != name {
+			err = serverErrorHint(err, "renaming also renames the connector's Tailscale device, and Border0 reports a failure there like this; "+
+				"check the connector with get_connector. Other changes work without the rename")
+		}
 		return nil, err
 	}
 	out := map[string]any{"connector": connectorDetails(asMap(resp))}

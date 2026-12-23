@@ -214,6 +214,7 @@ func (t *server) registerSocketTools(s *mcp.Server) {
 		addWithAnnotations(s, "create_socket", "Create socket",
 			"Create a Border0 socket of type "+strings.Join(socketTypes, ", ")+". "+
 				"connector_ids and upstream_configuration go together (both or neither); get the upstream_configuration shape from get_socket_config_schema. "+
+				"snowflake, subnet_router and exit_node are not available in Tailscale-managed organizations. "+
 				"The tailnet ACL must grant svc:<name> before anyone can connect.",
 			annotated(createAnnots, "Create socket"), t.createSocket)
 		addWithAnnotations(s, "update_socket", "Update socket",
@@ -508,6 +509,18 @@ func scrubErr(err error, secrets []string) error {
 	return &b0api.Error{Status: ae.Status, Message: scrub(ae.Message, secrets)}
 }
 
+// noTailscaleService lists the types Border0 has no Tailscale service for.
+var noTailscaleService = map[string]bool{"snowflake": true, "subnet_router": true, "exit_node": true}
+
+// serverErrorHint explains an HTTP 500, for which the API gives no reason.
+func serverErrorHint(err error, hint string) error {
+	var ae *b0api.Error
+	if errors.As(err, &ae) && ae.Status == http.StatusInternalServerError {
+		return fmt.Errorf("%w (likely cause: %s)", err, hint)
+	}
+	return err
+}
+
 // upstreamType is the socket's upstream_type for a configuration.
 func upstreamType(socketType string, cfg *service.Configuration) string {
 	switch socketType {
@@ -657,7 +670,11 @@ func (t *server) createSocket(ctx context.Context, in createSocketInput) (any, e
 	}
 	resp, err := t.api.Send(ctx, http.MethodPost, "/socket", body)
 	if err != nil {
-		return nil, scrubErr(err, secrets)
+		err = scrubErr(err, secrets)
+		if noTailscaleService[in.SocketType] {
+			err = serverErrorHint(err, "Border0 cannot create "+in.SocketType+" sockets in Tailscale-managed organizations and answers with this error; retrying will not help")
+		}
+		return nil, err
 	}
 	return map[string]any{"socket": trimSocket(asMap(resp)), "reminder": svcReminder(in.Name)}, nil
 }
@@ -893,7 +910,12 @@ func (t *server) updateSocket(ctx context.Context, in updateSocketInput) (any, e
 	}
 	putResp, err := t.api.Send(ctx, http.MethodPut, "/socket/"+id, body)
 	if err != nil {
-		return nil, scrubErr(err, secrets)
+		err = scrubErr(err, secrets)
+		if body.Name != name {
+			err = serverErrorHint(err, "renaming also renames the socket's Tailscale service, and Border0 reports a failure there like this; "+
+				"check the socket with get_socket. Other changes work without the rename; otherwise create a new socket with the new name")
+		}
+		return nil, err
 	}
 	out := map[string]any{"updated": true, "changed": changed}
 	if rb, err := t.api.Get(ctx, "/socket/"+id, nil); err == nil {
