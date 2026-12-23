@@ -246,6 +246,30 @@ func (t *server) checkBuiltInSocket(ctx context.Context, c map[string]any, actio
 	return t.checkProtected("socket", sid, sname)
 }
 
+// checkAttachedSockets refuses when a protected socket uses the connector:
+// deleting the connector could leave that socket unreachable.
+func (t *server) checkAttachedSockets(ctx context.Context, connectorID string) error {
+	resp, err := t.api.Get(ctx, "/connector/"+connectorID+"/sockets", nil)
+	if err != nil {
+		return fmt.Errorf("refusing to delete this connector: its sockets could not be checked: %w", err)
+	}
+	list, ok := asMap(resp)["list"].([]any)
+	if !ok {
+		return fmt.Errorf("refusing to delete this connector: the API did not return its sockets")
+	}
+	for _, s := range list {
+		id, _ := asMap(s)["socket_id"].(string)
+		name, _ := asMap(s)["name"].(string)
+		if id == "" || name == "" {
+			return fmt.Errorf("refusing to delete this connector: the API returned a socket without id or name")
+		}
+		if err := t.checkProtected("socket", id, name); err != nil {
+			return fmt.Errorf("this connector serves a protected socket: %w", err)
+		}
+	}
+	return nil
+}
+
 type deleteConnectorInput struct {
 	ConnectorID string `json:"connector_id" jsonschema:"connector UUID"`
 	ConfirmName string `json:"confirm_name" jsonschema:"the connector's current name, repeated to confirm the delete"`
@@ -265,6 +289,9 @@ func (t *server) deleteConnector(ctx context.Context, in deleteConnectorInput) (
 		}
 	}
 	if err := confirmName("connector", in.ConfirmName, name); err != nil {
+		return nil, err
+	}
+	if err := t.checkAttachedSockets(ctx, id); err != nil {
 		return nil, err
 	}
 	if _, err := t.api.Send(ctx, http.MethodDelete, "/connector/"+url.PathEscape(id), nil); err != nil {

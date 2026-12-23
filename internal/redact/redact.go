@@ -28,8 +28,10 @@ var sensitiveKeyNames = map[string]bool{
 	"authorization": true, "proxy-authorization": true, "cookie": true, "set-cookie": true, "x-api-key": true,
 }
 
-// urlUserinfoRE matches the user:password part of a URL.
-var urlUserinfoRE = regexp.MustCompile(`://[^/?#\s]*@`)
+// urlUserinfoRE matches the user:password part of a URL, with or without a
+// scheme. The second form catches malformed URLs with a raw "/", "?" or "#" in
+// the password; it may also hide part of a URL with a port and an "@" in its path.
+var urlUserinfoRE = regexp.MustCompile(`//(?:[^/?#\s]*@|[^/?#\s@:]*:[^\s@]*@)`)
 
 // OneTimeSecret marks a secret that a tool returns on purpose because the API
 // shows it only once (a new token, a new auth key). Value passes it through
@@ -89,7 +91,7 @@ func walk(v any, sensitive bool) any {
 		if sensitive {
 			return Placeholder
 		}
-		t = urlUserinfoRE.ReplaceAllString(t, "://"+Placeholder+"@")
+		t = urlUserinfoRE.ReplaceAllString(t, "//"+Placeholder+"@")
 		if len(t) > maxCertBytes && strings.Contains(t, "-----BEGIN CERTIFICATE-----") {
 			return fmt.Sprintf("[omitted %d bytes]", len(t))
 		}

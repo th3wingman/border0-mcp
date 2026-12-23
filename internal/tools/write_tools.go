@@ -251,6 +251,9 @@ func (t *server) createSandboxSocket(ctx context.Context, in createSandboxSocket
 	if !dnsLabelRE.MatchString(name) {
 		return nil, fmt.Errorf("name must be a DNS label: lowercase letters, digits and '-', 1-63 characters, starting and ending with a letter or digit")
 	}
+	if err := t.checkProtected("socket", name); err != nil {
+		return nil, err
+	}
 	recording := tg.recording
 	if in.RecordingEnabled != nil {
 		if *in.RecordingEnabled && !tg.recording {

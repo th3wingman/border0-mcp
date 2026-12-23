@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -176,4 +177,44 @@ func TestDeletesRefuseIncompleteState(t *testing.T) {
 	expectRefused(t, h, f, "delete_sandbox_socket", map[string]any{"socket_id_or_name": socketID}, "no name")
 	h, f = setupWith(t, map[string]fakeResponse{"GET " + connPath: {body: `{"connector_id":"` + connID + `","name":"c1"}`}}, tools.Config{EnableWrites: true})
 	expectRefused(t, h, f, "update_connector", map[string]any{"connector_id": connID, "built_in_ssh_service_enabled": false}, "deletes are disabled")
+}
+
+func TestSandboxCreateRefusesProtectedName(t *testing.T) {
+	h, f := writeSetup(t, nil, sandboxEnv)
+	expectRefused(t, h, f, "create_sandbox_socket", map[string]any{"target": "tcp", "connector_id": connID, "name": "border0-mcp"}, "protected")
+}
+
+func TestDeleteConnectorProtectsAttachedSockets(t *testing.T) {
+	del := map[string]any{"connector_id": connID, "confirm_name": "c1"}
+	for want, sockets := range map[string]fakeResponse{
+		"protected":        {body: `{"list":[{"socket_id":"` + socketID + `","name":"border0-mcp"}]}`},
+		"could not be":     {status: 403, body: `{"error_message":"forbidden"}`},
+		"did not return":   {body: `{}`},
+		"without id or na": {body: `{"list":[{"socket_id":"` + socketID + `"}]}`},
+	} {
+		h, f := setupWith(t, map[string]fakeResponse{"GET " + connPath: {body: connectorJSON("c1", "", "")}, "GET " + connPath + "/sockets": sockets,
+			"DELETE " + connPath: {status: 204}}, tools.Config{EnableDeletes: true})
+		expectRefused(t, h, f, "delete_connector", del, want)
+	}
+}
+
+func TestAPIErrorsQuotingPartsOfSecrets(t *testing.T) {
+	create := func(server, apiError string) string {
+		body, _ := json.Marshal(map[string]any{"error_message": apiError})
+		h, _ := socketSetup(t, map[string]fakeResponse{"POST /socket": {status: 400, body: string(body)}})
+		text, isErr := callTool(t, h, "create_socket", map[string]any{"name": "k8s", "socket_type": "kubernetes", "connector_ids": []any{connID},
+			"upstream_configuration": map[string]any{"kubernetes_service_configuration": map[string]any{"kubernetes_service_type": "standard",
+				"standard_kubernetes_service_configuration": map[string]any{"server": server, "token": strings.Repeat("longtoken-", 40)}}}})
+		if !isErr {
+			t.Fatal(text)
+		}
+		return text
+	}
+	if text := create("https://admin:pw%2Dsecret@k8s.internal:6443", "bad password pw-secret or pw%2Dsecret"); strings.Contains(text, "secret") {
+		t.Errorf("password alone: %s", text)
+	}
+	// The message is cut at 300 bytes, in the middle of the token.
+	if text := create("https://k8s.internal", "rejected token "+strings.Repeat("longtoken-", 40)); strings.Contains(text, "longtoken") {
+		t.Errorf("truncated token: %s", text)
+	}
 }

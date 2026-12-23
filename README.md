@@ -52,7 +52,7 @@ Registered only when `BORDER0_MCP_ENABLE_DELETES=true`:
 | Tool | API | Notes |
 |---|---|---|
 | `delete_socket` | `GET` then `DELETE /socket/{id}` | needs `confirm_name` |
-| `delete_connector` | `GET` then `DELETE /connector/{id}` | needs `confirm_name` |
+| `delete_connector` | `GET` then `DELETE /connector/{id}` | needs `confirm_name`; refuses if a protected socket uses the connector |
 
 Registered only when `BORDER0_MCP_ENABLE_IAM=true`:
 

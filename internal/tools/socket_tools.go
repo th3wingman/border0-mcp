@@ -445,10 +445,31 @@ func collectSecrets(orig, red any, out *[]string) {
 			return
 		}
 		// The second condition catches URLs too malformed for the redaction pass.
-		if red != o || strings.Contains(o, "://") && strings.Contains(o, "@") {
+		if red != o || strings.Contains(o, "//") && strings.Contains(o, "@") {
 			*out = append(*out, o)
+			*out = append(*out, urlPasswords(o)...)
 		}
 	}
+}
+
+// urlPasswords returns the password of a URL with user info, as written and
+// decoded, so that errors quoting only the password are scrubbed too. Without a
+// ":" the whole user info is treated as the secret (a token).
+func urlPasswords(s string) []string {
+	_, rest, ok := strings.Cut(s, "//")
+	at := strings.LastIndex(rest, "@")
+	if !ok || at < 0 {
+		return nil
+	}
+	pw := rest[:at]
+	if _, p, ok := strings.Cut(pw, ":"); ok {
+		pw = p
+	}
+	out := []string{pw}
+	if dec, err := url.PathUnescape(pw); err == nil && dec != pw {
+		out = append(out, dec)
+	}
+	return out
 }
 
 // scrub removes secrets from msg, longest first so that a secret contained in
@@ -463,7 +484,7 @@ func scrub(msg string, secrets []string) string {
 		if s == "" {
 			continue
 		}
-		if strings.Contains(s, "://") && strings.Contains(msg, "URL") {
+		if strings.Contains(s, "//") && strings.Contains(msg, "URL") {
 			return withheld
 		}
 		quoted := strings.Trim(strconv.Quote(s), `"`) // how %q prints it

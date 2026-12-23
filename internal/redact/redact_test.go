@@ -161,3 +161,20 @@ func TestOneTimeSecretPassesThrough(t *testing.T) {
 		t.Errorf("got %#v", got)
 	}
 }
+
+func TestValueRedactsURLCredentials(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://u:p@h:6443/x":             "https://[redacted]@h:6443/x",
+		"//admin:pw@h":                     "//[redacted]@h",
+		"https://admin:pw/part@h":          "https://[redacted]@h",
+		"https://admin:p@w@h/x":            "https://[redacted]@h/x",
+		"https://tok@h":                    "https://[redacted]@h",
+		"https://registry/@types/node":     "https://registry/@types/node",
+		"see https://h/x, mail a@b.c":      "see https://h/x, mail a@b.c",
+		"https://h:8080/x then mail a@b.c": "https://h:8080/x then mail a@b.c",
+	} {
+		if got := Value(in); got != want {
+			t.Errorf("%q: got %q, want %q", in, got, want)
+		}
+	}
+}

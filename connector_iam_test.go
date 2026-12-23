@@ -266,7 +266,8 @@ func TestDeleteConnector(t *testing.T) {
 		h, f := setupWith(t, map[string]fakeResponse{"GET " + connPath: {body: tc.conn}}, tc.cfg)
 		expectRefused(t, h, f, "delete_connector", map[string]any{"connector_id": connID, "confirm_name": tc.confirm}, tc.want)
 	}
-	h, f := setupWith(t, map[string]fakeResponse{"GET " + connPath: {body: connectorJSON("c1", socketID, "c1-ssh")}, "DELETE " + connPath: {status: 204}},
+	h, f := setupWith(t, map[string]fakeResponse{"GET " + connPath: {body: connectorJSON("c1", socketID, "c1-ssh")}, "DELETE " + connPath: {status: 204},
+		"GET " + connPath + "/sockets": {body: `{"list":[{"socket_id":"` + socketID + `","name":"c1-ssh"}]}`}},
 		tools.Config{EnableDeletes: true})
 	out := callJSON(t, h, "delete_connector", map[string]any{"connector_id": connID, "confirm_name": "c1"})
 	expect(t, f.last(), "DELETE "+connPath+"?", lastBody(f), "", out["deleted"], true, out["name"], "c1")
