@@ -14,6 +14,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/th3wingman/border0-mcp/internal/redact"
 )
 
 const maxBodyBytes = 32 << 20
@@ -37,14 +39,22 @@ func New(baseURL, token string) *Client {
 	}
 }
 
-// Error is a non-2xx API response.
+// Error is a non-2xx API response. Message is the full text; Error shortens it.
 type Error struct {
 	Status  int
 	Message string
 }
 
+// maxErrorText is the length above which Error truncates the API's message.
+const maxErrorText = 300
+
 func (e *Error) Error() string {
-	return fmt.Sprintf("Border0 API error: HTTP %d: %s", e.Status, e.Message)
+	// Redact first: a secret cut in half would no longer be recognised.
+	msg, _ := redact.Value(e.Message).(string)
+	if len(msg) > maxErrorText {
+		msg = strings.ToValidUTF8(msg[:maxErrorText], "") + "..."
+	}
+	return fmt.Sprintf("Border0 API error: HTTP %d: %s", e.Status, msg)
 }
 
 // Get requests path (starting with "/") with the given query and decodes the
@@ -145,7 +155,7 @@ func unwrapURLError(err error) error {
 }
 
 // errorMessage extracts the API's error text from a JSON error body, falling
-// back to a truncated copy of the body.
+// back to the body itself.
 func errorMessage(body []byte) string {
 	var e struct {
 		ErrorMessage string `json:"error_message"`
@@ -162,9 +172,6 @@ func errorMessage(body []byte) string {
 	s := strings.TrimSpace(string(body))
 	if s == "" || s == "{}" {
 		return "no error message in response body"
-	}
-	if len(s) > 300 {
-		s = strings.ToValidUTF8(s[:300], "") + "..."
 	}
 	return s
 }

@@ -53,8 +53,8 @@ type getSocketInput struct {
 }
 
 func (t *server) getSocket(ctx context.Context, in getSocketInput) (any, error) {
-	if in.SocketIDOrName == "" {
-		return nil, fmt.Errorf("socket_id_or_name is required")
+	if err := checkPathName("socket_id_or_name", in.SocketIDOrName); err != nil {
+		return nil, err
 	}
 	resp, err := t.api.Get(ctx, "/socket/"+url.PathEscape(in.SocketIDOrName), nil)
 	if err != nil {

@@ -21,41 +21,14 @@ func writeSetup(t *testing.T, routes map[string]fakeResponse, env map[string]str
 	return setupWith(t, routes, tools.Config{EnableWrites: true, Getenv: fakeEnv(env)})
 }
 
-func TestWriteToolGating(t *testing.T) {
+func TestToolsAreNotCallableWithoutTheirSwitch(t *testing.T) {
 	h, _ := setup(t, nil)
-	if n := len(rpc(t, h, "tools/list", map[string]any{})["tools"].([]any)); n != 8 {
-		t.Errorf("without writes: %d tools, want 8", n)
-	}
-	h, _ = writeSetup(t, nil, nil)
-	got := map[string]map[string]any{}
-	for _, tl := range rpc(t, h, "tools/list", map[string]any{})["tools"].([]any) {
-		m := tl.(map[string]any)
-		got[m["name"].(string)], _ = m["annotations"].(map[string]any)
-	}
-	if len(got) != 13 {
-		t.Fatalf("with writes: %d tools, want 13", len(got))
-	}
-	wantReadOnly := map[string]bool{"get_connector_invite_status": true}
-	destructive := map[string]bool{"delete_sandbox_socket": true, "kill_session": true}
-	for _, n := range []string{"create_connector_invite", "get_connector_invite_status", "create_sandbox_socket", "delete_sandbox_socket", "kill_session"} {
-		ann, ok := got[n]
-		if !ok {
-			t.Fatalf("missing %s", n)
-		}
-		if (ann["readOnlyHint"] == true) != wantReadOnly[n] {
-			t.Errorf("%s readOnlyHint = %v", n, ann["readOnlyHint"])
-		}
-		if !wantReadOnly[n] {
-			if d, _ := ann["destructiveHint"].(bool); d != destructive[n] {
-				t.Errorf("%s destructiveHint = %v", n, ann["destructiveHint"])
+	for _, group := range [][]string{writeTools, deleteTools, iamTools} {
+		for _, name := range group {
+			if rec := rpcRaw(t, h, "tools/call", map[string]any{"name": name, "arguments": map[string]any{}}); !strings.Contains(rec, "unknown tool") {
+				t.Errorf("%s callable without its switch: %s", name, rec)
 			}
 		}
-	}
-	// Unknown tool without the gate must fail.
-	h, _ = setup(t, nil)
-	rec := rpcRaw(t, h, "tools/call", map[string]any{"name": "kill_session", "arguments": map[string]any{}})
-	if !strings.Contains(rec, "error") {
-		t.Errorf("kill_session callable without gate: %s", rec)
 	}
 }
 

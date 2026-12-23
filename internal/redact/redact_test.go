@@ -130,3 +130,51 @@ func itoaForTest(n int) string {
 	}
 	return s
 }
+
+func TestValueRedactsUpstreamConfigSecrets(t *testing.T) {
+	in := map[string]any{
+		"kubernetes": map[string]any{"client_key": "a", "client_key_data": "b", "token_file": "c", "server": "https://k8s"},
+		"http": map[string]any{"headers": []any{
+			map[string]any{"key": "Authorization", "value": "Bearer x"},
+			map[string]any{"key": "X-Env", "values": []any{"y"}},
+		}},
+		"request":            map[string]any{"headers": map[string]any{"Authorization": "z", "Accept": "*/*"}},
+		"tailscale_auth_key": map[string]any{"key": "tskey-x"},
+	}
+	want := map[string]any{
+		"kubernetes": map[string]any{"client_key": Placeholder, "client_key_data": Placeholder, "token_file": Placeholder, "server": "https://k8s"},
+		"http": map[string]any{"headers": []any{
+			map[string]any{"key": "Authorization", "value": Placeholder},
+			map[string]any{"key": "X-Env", "values": []any{Placeholder}},
+		}},
+		"request":            map[string]any{"headers": map[string]any{"Authorization": Placeholder, "Accept": "*/*"}},
+		"tailscale_auth_key": map[string]any{"key": Placeholder},
+	}
+	if got := Value(in); !reflect.DeepEqual(got, want) {
+		t.Errorf("got %#v\nwant %#v", got, want)
+	}
+}
+
+func TestOneTimeSecretPassesThrough(t *testing.T) {
+	got := Value(map[string]any{"token": OneTimeSecret("new"), "other_token": "old"}).(map[string]any)
+	if got["token"] != OneTimeSecret("new") || got["other_token"] != Placeholder {
+		t.Errorf("got %#v", got)
+	}
+}
+
+func TestValueRedactsURLCredentials(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://u:p@h:6443/x":             "https://[redacted]@h:6443/x",
+		"//admin:pw@h":                     "//[redacted]@h",
+		"https://admin:pw/part@h":          "https://[redacted]@h",
+		"https://admin:p@w@h/x":            "https://[redacted]@h/x",
+		"https://tok@h":                    "https://[redacted]@h",
+		"https://registry/@types/node":     "https://registry/@types/node",
+		"see https://h/x, mail a@b.c":      "see https://h/x, mail a@b.c",
+		"https://h:8080/x then mail a@b.c": "https://h:8080/x then mail a@b.c",
+	} {
+		if got := Value(in); got != want {
+			t.Errorf("%q: got %q, want %q", in, got, want)
+		}
+	}
+}

@@ -251,6 +251,9 @@ func (t *server) createSandboxSocket(ctx context.Context, in createSandboxSocket
 	if !dnsLabelRE.MatchString(name) {
 		return nil, fmt.Errorf("name must be a DNS label: lowercase letters, digits and '-', 1-63 characters, starting and ending with a letter or digit")
 	}
+	if err := t.checkProtected("socket", name); err != nil {
+		return nil, err
+	}
 	recording := tg.recording
 	if in.RecordingEnabled != nil {
 		if *in.RecordingEnabled && !tg.recording {
@@ -270,7 +273,7 @@ func (t *server) createSandboxSocket(ctx context.Context, in createSandboxSocket
 	}
 	resp, err := t.api.Send(ctx, http.MethodPost, "/socket", body)
 	if err != nil {
-		return nil, err
+		return nil, scrubErr(err, []string{password})
 	}
 	socket := trimSocket(asMap(resp))
 	socket["connector_id"] = in.ConnectorID
@@ -286,8 +289,8 @@ type deleteSandboxSocketInput struct {
 }
 
 func (t *server) deleteSandboxSocket(ctx context.Context, in deleteSandboxSocketInput) (any, error) {
-	if in.SocketIDOrName == "" {
-		return nil, fmt.Errorf("socket_id_or_name is required")
+	if err := checkPathName("socket_id_or_name", in.SocketIDOrName); err != nil {
+		return nil, err
 	}
 	resp, err := t.api.Get(ctx, "/socket/"+url.PathEscape(in.SocketIDOrName), nil)
 	if err != nil {
@@ -302,6 +305,13 @@ func (t *server) deleteSandboxSocket(ctx context.Context, in deleteSandboxSocket
 	id, _ := socket["socket_id"].(string)
 	if !uuidRE.MatchString(id) {
 		return nil, fmt.Errorf("API returned an unexpected socket id")
+	}
+	name, _ := socket["name"].(string)
+	if name == "" {
+		return nil, fmt.Errorf("API returned no name for this socket; refusing to delete it")
+	}
+	if err := t.checkProtected("socket", id, name); err != nil {
+		return nil, err
 	}
 	if _, err := t.api.Send(ctx, http.MethodDelete, "/socket/"+id, nil); err != nil {
 		return nil, err
