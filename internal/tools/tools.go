@@ -1,14 +1,17 @@
-// Package tools defines the read-only Border0 MCP tools.
+// Package tools defines the Border0 MCP tools.
 package tools
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/th3wingman/border0-mcp/internal/redact"
@@ -22,8 +25,15 @@ type API interface {
 
 // Config controls which tools are registered and where secrets come from.
 type Config struct {
-	// EnableWrites registers the write tools (stage 2a).
+	// EnableWrites registers the sandbox tools and socket/connector create and update.
 	EnableWrites bool
+	// EnableDeletes registers socket and connector deletion.
+	EnableDeletes bool
+	// EnableIAM registers service account writes and token creation/deletion.
+	EnableIAM bool
+	// ProtectedNames lists socket, connector and service account names or ids
+	// that no tool may change. Empty means DefaultProtectedNames.
+	ProtectedNames []string
 	// Getenv looks up sandbox passwords; defaults to os.Getenv.
 	Getenv func(string) string
 }
@@ -35,13 +45,18 @@ const (
 
 type server struct {
 	api    API
+	cfg    Config
 	getenv func(string) string
 }
 
-// Register adds the read-only tools to s, and the write tools when
-// cfg.EnableWrites is set.
+// Register adds the read-only tools to s, and the tools that change state
+// according to the switches in cfg.
 func Register(s *mcp.Server, api API, cfg Config) {
-	t := &server{api: api, getenv: cfg.Getenv}
+	if len(cfg.ProtectedNames) == 0 {
+		cfg.ProtectedNames = DefaultProtectedNames
+	}
+	s.AddReceivingMiddleware(hideArgumentValues)
+	t := &server{api: api, cfg: cfg, getenv: cfg.Getenv}
 	if t.getenv == nil {
 		t.getenv = os.Getenv
 	}
@@ -84,6 +99,30 @@ func Register(s *mcp.Server, api API, cfg Config) {
 	if cfg.EnableWrites {
 		t.registerWriteTools(s)
 	}
+	t.registerSocketTools(s)
+	t.registerConnectorTools(s)
+	t.registerIAMTools(s)
+}
+
+// argumentTypeRE matches the part of the MCP SDK's argument validation error
+// that prints the rejected value.
+var argumentTypeRE = regexp.MustCompile(`(?s)type: .* has type`)
+
+// hideArgumentValues removes argument values from the errors the MCP SDK
+// returns before a handler runs. Without it, an upstream_configuration sent as
+// a JSON string instead of an object is echoed back with its passwords.
+func hideArgumentValues(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		res, err := next(ctx, method, req)
+		if r, ok := res.(*mcp.CallToolResult); ok && r != nil && r.IsError {
+			for _, c := range r.Content {
+				if tc, ok := c.(*mcp.TextContent); ok && strings.HasPrefix(tc.Text, `validating "arguments"`) {
+					tc.Text = argumentTypeRE.ReplaceAllString(tc.Text, "type: the value has type")
+				}
+			}
+		}
+		return res, err
+	}
 }
 
 // add registers a read-only tool whose handler returns a value that is
@@ -101,6 +140,10 @@ func addWithAnnotations[In any](s *mcp.Server, name, title, desc string, ann *mc
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, any, error) {
 		out, err := h(ctx, in)
 		if err != nil {
+			// Errors can quote the API: apply the content-based redaction rules too.
+			if text, ok := redact.Value(err.Error()).(string); ok && text != err.Error() {
+				err = errors.New(text)
+			}
 			return nil, nil, err
 		}
 		text, err := compactJSON(redact.Value(out))

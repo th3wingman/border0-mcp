@@ -89,16 +89,18 @@ Sources: Swagger spec `mysocketio/api/internal/docs/v1_swagger.json` (incomplete
 - **HTTP client.** `border0-go` v1.4.128 does not export a generic request method and has no session
   API, so stage 1 uses a small stdlib client (`internal/b0api`, GET only). For typed socket creation
   in stage 2, `border0-go`'s `CreateSocket`/`UpdateSocket`/`DeleteSocket` are available.
-- **Roles.** Service accounts are `client`, `member` or `admin`; there is no read-only role. Handlers
+- **Roles.** Service accounts are `client`, `read only`, `service manager`, `policy manager`, `member` or
+  `admin`. `member` can manage sockets and connectors but only read service accounts; IAM writes need `admin`. Handlers
   check `rolepolicy.Evaluate` with an action, the resource type, the socket name and the socket tags,
   so tags can influence who may manage a socket.
 - **Kill a session.** `PUT /session/{socket_id}/{session_id}` with body `{"killed": true}`. Both IDs
   must be UUIDs.
-- **Update a socket.** `PUT /socket/{id_or_name}` is a partial update: `name` and `description` are
-  applied only when non-empty; `recording_enabled`, `connector_authentication_enabled`, `tags` and the
-  `upstream_*` fields are optional pointers. `upstream_configuration`, when present, is handed to the
-  service builder as a whole. Reads return upstream credentials empty or redacted, so a
-  read-modify-write of `upstream_configuration` cannot preserve credentials.
+- **Update a socket.** `PUT /socket/{id_or_name}` is **not** a partial update. `socket_type` is required.
+  Omitting `tags`, `display_name`, `custom_domains` or the `cloud_authentication_*` lists clears them.
+  `connector_ids` is ignored unless `upstream_configuration` is sent too. `name` and `description` are
+  applied only when non-empty; `recording_enabled` is unchanged when omitted. `upstream_configuration`, when present, is handed to the
+  service builder as a whole. `GET .../upstream_configurations` returns credentials **decrypted**, so its
+  output must always be redacted. `update_socket` handles all of this.
 - **Create / delete a socket.** `POST /socket` (rate limit 300/min), `DELETE /socket/{id_or_name}`
   (500/min). A working `tls` create body is in `~/ops/your-tailnet/create-mcp-sockets.sh`.
 - **Renaming a socket** changes its DNS name and Tailscale Service name, which breaks `svc:` entries
@@ -182,9 +184,10 @@ Aperture connector config (entry under the MCP servers map):
 },
 ```
 
-## Candidates for the next write tools
+## Candidates for the next write tools (historical)
 
-Read from the API handlers; none of these is built. In suggested order:
+Superseded by the parity tools in the README. The list below is the original assessment, and its
+`PUT /socket` calls are incomplete (see API notes above):
 
 | Tool | API call | Risk |
 |---|---|---|

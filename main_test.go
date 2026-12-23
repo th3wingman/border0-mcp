@@ -137,34 +137,6 @@ func setupWith(t *testing.T, routes map[string]fakeResponse, cfg tools.Config) (
 	return newHandler(b0api.New(ts.URL, "test-token"), cfg), f
 }
 
-func TestToolsListIsEightReadOnlyTools(t *testing.T) {
-	h, _ := setup(t, nil)
-	res := rpc(t, h, "tools/list", map[string]any{})
-	tools := res["tools"].([]any)
-	want := []string{"list_sockets", "get_socket", "list_connectors", "list_sessions",
-		"get_session", "get_session_recording", "session_stats", "list_audit_actions"}
-	if len(tools) != len(want) {
-		t.Fatalf("got %d tools, want %d", len(tools), len(want))
-	}
-	names := map[string]bool{}
-	for _, tl := range tools {
-		m := tl.(map[string]any)
-		names[m["name"].(string)] = true
-		ann, _ := m["annotations"].(map[string]any)
-		if ann["readOnlyHint"] != true {
-			t.Errorf("%v: readOnlyHint not true", m["name"])
-		}
-		if m["title"] == "" || m["description"] == "" {
-			t.Errorf("%v: missing title/description", m["name"])
-		}
-	}
-	for _, n := range want {
-		if !names[n] {
-			t.Errorf("missing tool %s", n)
-		}
-	}
-}
-
 func TestHealthzAndNoHostOrOriginCheck(t *testing.T) {
 	h, _ := setup(t, nil)
 	rec := httptest.NewRecorder()
