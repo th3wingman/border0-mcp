@@ -40,7 +40,6 @@ Registered only when `BORDER0_MCP_ENABLE_WRITES=true`:
 | `create_sandbox_socket` | `POST /socket` | `target` ssh/http/mysql/postgres/vnc/rdp/tcp pointing at Border0's public playground servers; body built server-side; tagged `managed_by=border0-mcp`, `sandbox=true` |
 | `delete_sandbox_socket` | `GET` then `DELETE /socket/{id}` | destructive; needs neither the delete switch nor `confirm_name`, but refuses unless the socket has both tags |
 | `kill_session` | `PUT /session/{socket_id}/{session_id}` `{"killed":true}` | destructive; UUIDs validated |
-
 | `get_socket_config_schema` | none | read-only; fields and an example for one socket type |
 | `create_socket` | `POST /socket` | ssh, http, database, tls, vnc, rdp, subnet_router, exit_node, snowflake, elasticsearch, kubernetes, aws_s3 |
 | `update_socket` | `GET` then `PUT /socket/{id}` | omitted fields keep their value; `upstream_configuration` is replaced as a whole, and credentials in the socket's legacy fields are then cleared |
@@ -64,6 +63,13 @@ Registered only when `BORDER0_MCP_ENABLE_IAM=true`:
 
 Tokens cannot be updated, in the API or in Terraform: delete and create. Not covered: policies, groups,
 users and approval flows.
+
+### Known limits in Tailscale-managed organizations
+
+- `snowflake`, `subnet_router` and `exit_node` sockets cannot be created; the API answers with HTTP 500.
+- A connector cannot be renamed when `BORDER0_TOKEN` belongs to a service account; rename it in the portal.
+  Deleting a connector with such a token can leave its device in the tailnet.
+- Renaming a socket works, but it changes the `svc:<name>` that ACL grants and URLs refer to.
 
 Write requests are never retried. Resources on the protected list are never changed.
 

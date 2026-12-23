@@ -20,10 +20,11 @@ func (t *server) registerConnectorTools(s *mcp.Server) {
 		"Get one connector by UUID: name, description, connection status, version, host info and whether the built-in SSH service "+
 			"is enabled (with its socket id). Never returns tokens or auth keys.",
 		t.getConnector)
-	add(s, "list_connector_tokens", "List connector tokens",
-		"List the tokens of one connector (by UUID): id, name, creation and expiry metadata. Token values are never returned; "+
-			"use the id and name with delete_connector_token.",
-		t.listConnectorTokens)
+	listTokens := "List the tokens of one connector (by UUID): id, name, creation and expiry metadata. Token values are never returned."
+	if t.cfg.EnableIAM {
+		listTokens += " Use the id and name with delete_connector_token."
+	}
+	add(s, "list_connector_tokens", "List connector tokens", listTokens, t.listConnectorTokens)
 	if t.cfg.EnableWrites {
 		addWithAnnotations(s, "create_connector", "Create connector",
 			"Create a connector (name: lowercase letters, digits, '-'). Optionally enable its built-in SSH service. "+
