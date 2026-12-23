@@ -205,8 +205,8 @@ func (t *server) updateConnector(ctx context.Context, in updateConnectorInput) (
 	resp, err := t.api.Send(ctx, http.MethodPut, "/connector", body)
 	if err != nil {
 		if newName != "" && newName != name {
-			err = serverErrorHint(err, "renaming also renames the connector's Tailscale device, and Border0 reports a failure there like this; "+
-				"check the connector with get_connector. Other changes work without the rename")
+			err = serverErrorHint(err, "Border0 cannot rename a connector in a Tailscale-managed organization when BORDER0_TOKEN belongs to a service account; "+
+				"rename it in the portal as a user. Other changes work without the rename")
 		}
 		return nil, err
 	}

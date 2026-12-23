@@ -385,7 +385,8 @@ func TestUpdateSocketRename(t *testing.T) {
 	if !strings.Contains(out["warning"].(string), "svc:web2") || !strings.Contains(out["warning"].(string), "URLs") {
 		t.Errorf("out = %v", out)
 	}
-	jsonEqual(t, f.bodies[1], `{"name":"web2","socket_type":"http","display_name":"Web","description":"old","tags":{"team":"a"},`+preserved+`}`)
+	jsonEqual(t, f.bodies[2], `{"name":"web2","socket_type":"http","display_name":"Web","description":"old","tags":{"team":"a"},`+preserved+
+		`,"connector_ids":["`+connID+`"],"upstream_configuration":`+storedConfig+`}`)
 }
 
 func TestUpdateSocketRefusalsMakeNoWrite(t *testing.T) {

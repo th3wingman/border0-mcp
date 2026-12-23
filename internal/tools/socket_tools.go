@@ -891,12 +891,17 @@ func (t *server) updateSocket(ctx context.Context, in updateSocketInput) (any, e
 			body.UpstreamHTTPHostname = &h
 		}
 		changed = append(changed, "upstream_configuration")
-	case connsChanged:
-		// The API ignores connector_ids without an upstream_configuration in
-		// the same request: send the stored one back untouched.
+	case connsChanged || body.Name != name:
+		// Send the stored configuration back untouched. The API ignores
+		// connector_ids without one, and a rename without one fails in
+		// Tailscale-managed organizations (Tailscale rejects an annotation the
+		// API adds only in that case).
 		stored, err := t.storedUpstreamConfig(ctx, id)
 		if err != nil {
-			return nil, err
+			if connsChanged {
+				return nil, err
+			}
+			break // e.g. a socket without a configuration: try the plain rename
 		}
 		secrets = secretsIn(stored)
 		body.UpstreamConfiguration = stored
@@ -913,7 +918,7 @@ func (t *server) updateSocket(ctx context.Context, in updateSocketInput) (any, e
 		err = scrubErr(err, secrets)
 		if body.Name != name {
 			err = serverErrorHint(err, "renaming also renames the socket's Tailscale service, and Border0 reports a failure there like this; "+
-				"check the socket with get_socket. Other changes work without the rename; otherwise create a new socket with the new name")
+				"check the socket with get_socket. Other changes work without the rename")
 		}
 		return nil, err
 	}
