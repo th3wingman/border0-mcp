@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"reflect"
 	"strings"
@@ -488,4 +489,47 @@ func TestUpdateManagedSocketRepeatsConnectors(t *testing.T) {
 	callJSON(t, h, "update_socket", map[string]any{"socket_id_or_name": "web", "description": "new"})
 	jsonEqual(t, f.bodies[1], `{"name":"web","socket_type":"http","display_name":"Web","description":"new","tags":{"team":"a"},`+preserved+
 		`,"connector_ids":["`+connID+`"]}`)
+}
+
+func TestUpdateSocketRenameWithoutStoredConfig(t *testing.T) {
+	routes := updateRoutes(storedSocket)
+	routes["GET /socket/"+socketID+"/upstream_configurations"] = fakeResponse{status: 404, body: `{}`}
+	h, f := socketSetup(t, routes)
+	callJSON(t, h, "update_socket", map[string]any{"socket_id_or_name": "web", "name": "web2"})
+	jsonEqual(t, f.bodies[2], `{"name":"web2","socket_type":"http","display_name":"Web","description":"old","tags":{"team":"a"},`+preserved+`}`)
+}
+
+// The API answers some unsupported requests with a bare 500; the tools say what it means.
+func TestServerErrorHints(t *testing.T) {
+	boom := fakeResponse{status: 500, body: `{"error_message":"something went wrong"}`}
+	snowflake := map[string]any{"name": "sf", "socket_type": "snowflake", "connector_ids": []any{connID}, "upstream_configuration": map[string]any{
+		"snowflake_service_configuration": map[string]any{"account": "org-acct", "username": "u", "password": "pw-secret"}}}
+	const hint = "likely cause"
+	for name, tc := range map[string]struct {
+		tool   string
+		args   map[string]any
+		status fakeResponse
+		want   string
+	}{
+		"snowflake":            {"create_socket", snowflake, boom, "cannot create snowflake"},
+		"snowflake other code": {"create_socket", snowflake, fakeResponse{status: 400, body: `{"error_message":"bad"}`}, ""},
+		"socket rename":        {"update_socket", map[string]any{"socket_id_or_name": "web", "name": "web2"}, boom, "Tailscale service"},
+		"socket description":   {"update_socket", map[string]any{"socket_id_or_name": "web", "description": "x"}, boom, ""},
+		"connector rename":     {"update_connector", map[string]any{"connector_id": connID, "name": "c2"}, boom, "service account"},
+		"connector text":       {"update_connector", map[string]any{"connector_id": connID, "description": "x"}, boom, ""},
+	} {
+		routes := updateRoutes(storedSocket)
+		routes["GET "+connPath] = fakeResponse{body: connectorJSON("c1", "", "")}
+		for _, r := range []string{"POST /socket", "PUT /socket/" + socketID, "PUT /connector"} {
+			routes[r] = tc.status
+		}
+		h, _ := socketSetup(t, routes)
+		text, isErr := callTool(t, h, tc.tool, tc.args)
+		if !strings.Contains(text, fmt.Sprintf("HTTP %d: ", tc.status.status)) {
+			t.Errorf("%s: %q is not the API's error", name, text)
+		}
+		if !isErr || strings.Contains(text, hint) != (tc.want != "") || !strings.Contains(text, tc.want) || strings.Contains(text, "pw-secret") {
+			t.Errorf("%s: isErr=%v %q, want hint %q", name, isErr, text, tc.want)
+		}
+	}
 }

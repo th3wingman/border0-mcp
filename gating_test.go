@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -62,5 +63,26 @@ func TestSwitchesGateTools(t *testing.T) {
 				t.Errorf("tools\n got %v\nwant %v", got, want)
 			}
 		})
+	}
+}
+
+// Descriptions must not point to a tool the server does not offer.
+func TestDescriptionsNameOnlyRegisteredTools(t *testing.T) {
+	all := append(append(append(append([]string{}, readTools...), writeTools...), deleteTools...), iamTools...)
+	for _, cfg := range []tools.Config{{}, {EnableWrites: true}, {EnableDeletes: true}, {EnableIAM: true}} {
+		h, _ := setupWith(t, nil, cfg)
+		desc := map[string]string{}
+		for _, tl := range rpc(t, h, "tools/list", map[string]any{})["tools"].([]any) {
+			m := tl.(map[string]any)
+			desc[m["name"].(string)] = m["description"].(string)
+		}
+		for name, d := range desc {
+			words := strings.FieldsFunc(d, func(r rune) bool { return r != '_' && (r < 'a' || r > 'z') })
+			for _, other := range all {
+				if _, ok := desc[other]; !ok && slices.Contains(words, other) {
+					t.Errorf("%+v: %s mentions %s, which is not registered", cfg, name, other)
+				}
+			}
+		}
 	}
 }

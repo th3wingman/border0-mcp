@@ -1,6 +1,6 @@
 # Lab deployment and API notes
 
-State as of 2026-12-03. The stack this server runs in is documented in `~/ops/your-tailnet/README.md`
+State as of 2026-12-23. The stack this server runs in is documented in `~/ops/your-tailnet/README.md`
 (the parent directory, not part of this repository); this file covers only what concerns `border0-mcp`.
 
 ## Where it runs
@@ -30,6 +30,9 @@ Compose service (identical in the VM and laptop compose files):
         required: false
     environment:
       MCP_LISTEN_ADDR: ":8108"
+      BORDER0_MCP_ENABLE_WRITES: "true"
+      # this server's own socket and connector: no tool may change them
+      BORDER0_MCP_PROTECTED_NAMES: "border0-mcp,<connector-name>"
     networks:
       mcp:
         ipv4_address: <container-ip>
@@ -44,14 +47,29 @@ Host prerequisites that are not in compose:
 
 ## Deploy a new build
 
+Before an upgrade, keep the running image. Skip this on a first install and when retrying a failed rollout,
+otherwise the rollback tag ends up on the broken build:
+
+```bash
+docker tag local/border0-mcp:dev local/border0-mcp:rollback   # on the VM
+```
+
 The VM has no git or rsync, so the source is copied with tar and built there.
 
 ```bash
 S="ssh -o IdentitiesOnly=yes -i ~/.ssh/id_ed25519 root@<vm-ip>"
 tar -C ~/ops/your-tailnet --exclude=.git -czf - border0-mcp \
   | $S 'rm -rf /root/mcp/border0-mcp && tar -C /root/mcp -xzf -'
-$S 'cd /root/mcp && docker compose build border0-mcp && docker compose up -d border0-mcp'
+$S 'cd /root/mcp && docker compose build border0-mcp && docker compose up -d --no-deps border0-mcp'
 ```
+
+After a deploy that adds or removes tools:
+
+1. Refresh the `Border0` connector in Aperture; it caches the tool list.
+2. Add new tools to the tailnet policy and to the JIT flows (see "Access through Aperture"). Agents do not
+   see a tool the policy does not name.
+
+To roll back: `docker tag local/border0-mcp:rollback local/border0-mcp:dev`, then the same `up` command.
 
 ## Verify
 
@@ -68,6 +86,15 @@ mcpt.sh http://border0-mcp.your-tailnet.ts.net:8108/mcp list_connectors '{}'
 Verified on 2026-12-03 from the laptop through the socket: all 8 tools return data, `tools/list` shows
 8 tools, all read-only, and both the service name and the VIP work. Through Aperture:
 `Border0_list_connectors` returned data.
+
+Verified on 2026-12-23 with `BORDER0_MCP_ENABLE_WRITES=true`: `tools/list` shows 23 tools. As an agent through
+Aperture: 15 read-only tools without a grant, six more with "MCP write: Border0", no delete tools. `update_socket`
+changed and restored a sandbox socket's description and kept its tags, connector and upstream. Names on the
+protected list were refused.
+
+In a separate organization the same build created, updated and deleted sockets of nine types (ssh, http,
+database, tls, vnc, rdp, elasticsearch, kubernetes, aws_s3), created and deleted connectors, switched the
+built-in SSH service on and off, and renamed sockets. Not run live: the IAM write tools.
 
 ## What the live org looks like
 
@@ -103,18 +130,20 @@ Sources: Swagger spec `mysocketio/api/internal/docs/v1_swagger.json` (incomplete
   output must always be redacted. `update_socket` handles all of this.
 - **Create / delete a socket.** `POST /socket` (rate limit 300/min), `DELETE /socket/{id_or_name}`
   (500/min). A working `tls` create body is in `~/ops/your-tailnet/create-mcp-sockets.sh`.
-- **Renaming a socket** changes its DNS name and Tailscale Service name, which breaks `svc:` entries
+- **Renaming a socket** fails in Tailscale-managed organizations unless `upstream_configuration` is in the same
+  request; `update_socket` sends the stored one back, or tries without it if it cannot be read. A rename
+  also changes the DNS name and Tailscale Service name, which breaks `svc:` entries
   in the tailnet ACL and connector URLs in Aperture.
 - **Secondary socket endpoints** (`/upstream_configurations`, `/connectors`) accept only the socket
   ID, not the name.
 
 ## Stage 2a: write tools for the onboarding demo
 
-Enabled with `BORDER0_MCP_ENABLE_WRITES=true` (logged at startup as `writes_enabled`). Without it the
-server exposes only the 8 read-only tools. Add to `border0-mcp.env` on the VM (never commit):
+Enabled with `BORDER0_MCP_ENABLE_WRITES: "true"` under `environment` in the compose service; that wins over
+`border0-mcp.env`, so change it there. It is logged at startup as `writes_enabled`. With all three switches off
+the server exposes only the 13 read-only tools. Add to `border0-mcp.env` on the VM (never commit):
 
 ```
-BORDER0_MCP_ENABLE_WRITES=true
 BORDER0_MCP_SANDBOX_PASSWORD_SSH=...      # also _MYSQL, _POSTGRES, _VNC, _RDP as needed
 ```
 
@@ -169,9 +198,13 @@ parent directory). For this server:
 
 | Class | Tools | Who |
 |---|---|---|
-| read | the 8 stage 1 tools and `get_connector_invite_status` | humans; agents at all times |
-| mutate | `create_connector_invite`, `create_sandbox_socket` | humans; agents with the JIT flow "MCP write: Border0" |
+| read | the 13 read-only tools, `get_connector_invite_status` and `get_socket_config_schema` | humans; agents at all times |
+| mutate | `create_connector_invite`, `create_sandbox_socket`, `create_socket`, `update_socket`, `create_connector`, `update_connector` | humans; agents with the JIT flow "MCP write: Border0" |
 | delete | `delete_sandbox_socket`, `kill_session` | humans; agents with "MCP full access: Border0" |
+
+`update_socket` and `update_connector` carry `destructiveHint: true`, because they overwrite state. Class them by
+name, not by that hint. With the delete or IAM switch on, their tools need classifying too. With the delete
+switch on, also move `update_connector` to the delete class: it can then delete a connector's built-in SSH socket.
 
 Aperture connector config (entry under the MCP servers map):
 
@@ -180,32 +213,11 @@ Aperture connector config (entry under the MCP servers map):
     "protocol":    "mcp",
     "url":         "https://border0-mcp.your-tailnet.ts.net/mcp",
     "provider":    "Custom",
-    "description": "Border0 / tailscale-pam (read-only): sockets, connectors, sessions, session recordings, audit log.",
+    "description": "Border0 / tailscale-pam: sockets, connectors, service accounts, sessions, session recordings, audit log.",
 },
 ```
 
-## Candidates for the next write tools (historical)
-
-Superseded by the parity tools in the README. The list below is the original assessment, and its
-`PUT /socket` calls are incomplete (see API notes above):
-
-| Tool | API call | Risk |
-|---|---|---|
-| `set_socket_recording` | `PUT /socket/{id}` with only `recording_enabled` | Low; turning recording off is the sensitive direction |
-| `update_socket_metadata` | `PUT /socket/{id}` with `description`, `display_name`, `tags` | Low to medium; tags feed the API's role checks |
-| `create_socket` (general) | `POST /socket`, limited to `tls`, `http`, `ssh` | Medium; publishes an internal service |
-| `attach_socket_connector`, `detach_socket_connector` | `PUT /socket/{id}` with `connector_ids`; `DELETE /connector/{cid}/sockets/{sid}` | Medium; detaching takes the service offline |
-| `update_socket_upstream` | `PUT /socket/{id}` with `upstream_configuration` | High; replaces the whole configuration and cannot preserve credentials |
-| `delete_socket` (general) | `DELETE /socket/{id}` | High; irreversible |
-| `create_connector` (record only) | `POST /connector` | Low; of little use without credentials, which the invite flow already covers |
-
-Leave out: renaming a socket (breaks `svc:` grants and Aperture URLs), minting connector or service
-account tokens (secrets would enter the model's context), policies (out of scope by decision),
-recording storage settings.
-
-Guardrails to keep: a separate switch for destructive tools, a protected list of names the server refuses
-to change (`border0-mcp`, `ssh-mcp-server`), a `dry_run` argument, correct MCP annotations (Aperture
-groups tools by them), and a dedicated service account so the audit log shows the MCP, not a person.
+## Design notes
 
 Design decision: one server per Border0 org. A second org is a second container with its own token,
 socket and Aperture connector.

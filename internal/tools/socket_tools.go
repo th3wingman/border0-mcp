@@ -227,7 +227,7 @@ func (t *server) registerSocketTools(s *mcp.Server) {
 	if t.cfg.EnableDeletes {
 		addWithAnnotations(s, "delete_socket", "Delete socket",
 			"Permanently delete a socket. confirm_name must repeat the socket's exact name. "+
-				"Connector-managed (built-in SSH) sockets are removed with update_connector instead.",
+				"Connector-managed sockets are refused: turn off the connector's built-in SSH service instead.",
 			annotated(destroyAnnots, "Delete socket"), t.deleteSocket)
 	}
 }
